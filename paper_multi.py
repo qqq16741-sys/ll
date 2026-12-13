@@ -7,7 +7,8 @@ import json, sys, time
 from common import klines, price, sma
 
 SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "HYPEUSDT",
-           "XRPUSDT", "BNBUSDT", "ADAUSDT", "LINKUSDT", "AVAXUSDT"]
+           "XRPUSDT", "BNBUSDT", "ADAUSDT", "LINKUSDT", "AVAXUSDT",
+           "EVAAUSDT", "MINIMAXUSDT", "BARDUSDT"]
 FAST, SLOW, SL, TP, RISK = 8, 15, 0.005, 0.03, 0.03
 
 def main():
