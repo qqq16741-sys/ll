@@ -7,7 +7,7 @@
 import itertools, json, sys
 from common import klines, sma
 
-def run(ks, fast, slow, sl, tp, capital=10000.0, risk=0.01):
+def run(ks, fast, slow, sl, tp, capital=10000.0, risk=0.03):
     closes = [k["c"] for k in ks]
     cash, peak, max_dd, trades, wins = capital, capital, 0.0, 0, 0
     pos = None  # (side, entry, qty, stop, take)
@@ -56,7 +56,7 @@ def main():
     print(f"{symbol} {interval} 共 {len(ks)} 根K线，训练 {len(train)} / 验证 {len(test)}")
     best = None
     for fast, slow, sl, tp in itertools.product(
-            [5, 10, 20], [30, 50, 100], [0.01, 0.02, 0.03], [0.02, 0.04, 0.06]):
+            [3, 5, 8, 10], [15, 20, 30, 50], [0.005, 0.01, 0.015], [0.01, 0.02, 0.03]):
         if fast >= slow:
             continue
         r = run(train, fast, slow, sl, tp)

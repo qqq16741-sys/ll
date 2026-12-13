@@ -41,7 +41,7 @@ def main():
                 if side:
                     stop = cur * (1 - sl) if side == "long" else cur * (1 + sl)
                     take = cur * (1 + tp) if side == "long" else cur * (1 - tp)
-                    qty = (cash * 0.01) / abs(cur - stop)
+                    qty = (cash * 0.03) / abs(cur - stop)
                     pos = (side, cur, qty, stop, take)
                     print(f"开仓 {side} {cur} 止损 {stop:.2f} 止盈 {take:.2f}", flush=True)
                 else:
