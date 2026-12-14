@@ -1,22 +1,85 @@
-"""币安公开行情工具：只读，不下单。"""
-import json, urllib.request
+"""OKX 公开行情工具：只读，不下单，不需要 API 密钥。
 
-BASE = "https://www.binance.com/fapi/v1"
+2026-12-14 行情源由币安切到 OKX：币安合约公开接口从本机返回
+451 地区受限 / 418 限流，模拟盘被迫冻结；OKX 公开 swap 行情本机可达。
+内部符号仍用币安风格（如 BTCUSDT），映射为 OKX 的 BTC-USDT-SWAP。
+注意：OKX 价格与币安会有小偏差；币安独有山寨在 OKX 可能无对应 swap，
+这类品种拉不到行情会被跳过（klines/price 抛异常，批量行情里不存在）。
+"""
+import json, time, urllib.request
 
-def get(path, **params):
+BASE = "https://www.okx.com/api/v5/market"
+
+def _get(path, **params):
     q = "&".join(f"{k}={v}" for k, v in params.items())
     url = f"{BASE}/{path}" + (f"?{q}" if q else "")
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=15) as r:
-        return json.loads(r.read())
+        resp = json.loads(r.read())
+    if resp.get("code") != "0":
+        raise RuntimeError(f"OKX {path} {params} -> {resp.get('code')} {resp.get('msg')}")
+    return resp["data"]
+
+def to_inst_id(symbol):
+    """BTCUSDT -> BTC-USDT-SWAP；已是 OKX 格式则原样返回。"""
+    if symbol.endswith("-SWAP"):
+        return symbol
+    if symbol.endswith("USDT"):
+        return f"{symbol[:-4]}-USDT-SWAP"
+    return symbol
+
+def to_symbol(inst_id):
+    """BTC-USDT-SWAP -> BTCUSDT。"""
+    return inst_id.replace("-USDT-SWAP", "USDT")
 
 def price(symbol):
-    return float(get("ticker/price", symbol=symbol)["price"])
+    data = _get("ticker", instId=to_inst_id(symbol))
+    return float(data[0]["last"])
+
+def all_prices():
+    """一次请求拿全部 USDT 永续最新价，键为内部符号（如 BTCUSDT）。"""
+    out = {}
+    for t in _get("tickers", instType="SWAP"):
+        if t["instId"].endswith("-USDT-SWAP"):
+            out[to_symbol(t["instId"])] = float(t["last"])
+    return out
+
+def tickers_24hr():
+    """全部 USDT 永续 24h 行情，字段对齐旧币安版用法。"""
+    out = []
+    for t in _get("tickers", instType="SWAP"):
+        if not t["instId"].endswith("-USDT-SWAP"):
+            continue
+        last, open24 = float(t["last"]), float(t["open24h"])
+        out.append({
+            "symbol": to_symbol(t["instId"]),
+            "lastPrice": last,
+            "priceChangePercent": (last - open24) / open24 * 100 if open24 else 0.0,
+            # volCcy24h 为基础币数量，乘最新价近似 USDT 成交额
+            "quoteVolume": float(t["volCcy24h"]) * last,
+        })
+    return out
+
+_BAR = {"1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m",
+        "1h": "1H", "2h": "2H", "4h": "4H", "6h": "6H", "12h": "12H",
+        "1d": "1D", "1w": "1W"}
 
 def klines(symbol, interval="1h", limit=1000):
-    raw = get("klines", symbol=symbol, interval=interval, limit=limit)
-    return [{"t": k[0], "o": float(k[1]), "h": float(k[2]),
-             "l": float(k[3]), "c": float(k[4]), "v": float(k[5])} for k in raw]
+    """K 线按时间升序返回 [{t,o,h,l,c,v}]，与旧币安版一致。
+    OKX 单次最多 300 根，超过时用 history-candles 分页补齐。"""
+    inst, bar = to_inst_id(symbol), _BAR.get(interval, interval)
+    rows = _get("candles", instId=inst, bar=bar, limit=min(limit, 300))
+    while len(rows) < limit:
+        time.sleep(0.1)  # OKX 公开接口限流，分页别打太快
+        older = _get("history-candles", instId=inst, bar=bar,
+                     limit=min(limit - len(rows), 300), after=rows[-1][0])
+        if not older:
+            break
+        rows += older
+    rows = rows[:limit]
+    rows.reverse()  # OKX 返回新到旧，翻成旧到新
+    return [{"t": int(k[0]), "o": float(k[1]), "h": float(k[2]),
+             "l": float(k[3]), "c": float(k[4]), "v": float(k[5])} for k in rows]
 
 def sma(vals, n):
     if len(vals) < n:
