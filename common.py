@@ -6,19 +6,32 @@
 注意：OKX 价格与币安会有小偏差；币安独有山寨在 OKX 可能无对应 swap，
 这类品种拉不到行情会被跳过（klines/price 抛异常，批量行情里不存在）。
 """
-import json, time, urllib.request
+import json, time, urllib.error, urllib.request
 
 BASE = "https://www.okx.com/api/v5/market"
 
 def _get(path, **params):
+    """带重试的 GET：网络抖动/429/5xx 指数退避重试 3 次，业务错误直接抛。"""
     q = "&".join(f"{k}={v}" for k, v in params.items())
     url = f"{BASE}/{path}" + (f"?{q}" if q else "")
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=15) as r:
-        resp = json.loads(r.read())
-    if resp.get("code") != "0":
-        raise RuntimeError(f"OKX {path} {params} -> {resp.get('code')} {resp.get('msg')}")
-    return resp["data"]
+    last_err = None
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                resp = json.loads(r.read())
+            if resp.get("code") != "0":
+                raise RuntimeError(f"OKX {path} {params} -> {resp.get('code')} {resp.get('msg')}")
+            return resp["data"]
+        except urllib.error.HTTPError as e:
+            last_err = e
+            if e.code not in (429, 500, 502, 503, 504):
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            last_err = e
+        if attempt < 2:
+            time.sleep(1.0 * (2 ** attempt))
+    raise last_err
 
 def to_inst_id(symbol):
     """BTCUSDT -> BTC-USDT-SWAP；已是 OKX 格式则原样返回。"""
@@ -51,12 +64,15 @@ def tickers_24hr():
         if not t["instId"].endswith("-USDT-SWAP"):
             continue
         last, open24 = float(t["last"]), float(t["open24h"])
+        bid, ask = float(t.get("bidPx") or 0), float(t.get("askPx") or 0)
         out.append({
             "symbol": to_symbol(t["instId"]),
             "lastPrice": last,
             "priceChangePercent": (last - open24) / open24 * 100 if open24 else 0.0,
             # volCcy24h 为基础币数量，乘最新价近似 USDT 成交额
             "quoteVolume": float(t["volCcy24h"]) * last,
+            # 买卖价差占比，入场过滤用（价差大=滑点大）
+            "spread_pct": (ask - bid) / last if bid and ask and last else None,
         })
     return out
 
