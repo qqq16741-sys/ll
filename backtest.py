@@ -25,7 +25,7 @@ def _sma_series(closes, n):
     return out
 
 def run(ks, fast, slow, sl, tp, capital=10000.0, risk=0.01,
-        stop_slip=0.0025, tp_slip=0.0005, fee_rate=0.0005):
+        stop_slip=0.0025, tp_slip=0.0005, fee_rate=0.0005, allow_short=True):
     closes = [k["c"] for k in ks]
     fast_ma = _sma_series(closes, fast)
     slow_ma = _sma_series(closes, slow)
@@ -62,7 +62,7 @@ def run(ks, fast, slow, sl, tp, capital=10000.0, risk=0.01,
                 continue
             side = None
             if f > s and closes[i - 1] <= prev_f < c: side = "long"
-            elif f < s and closes[i - 1] >= prev_f > c: side = "short"
+            elif allow_short and f < s and closes[i - 1] >= prev_f > c: side = "short"
             if side:
                 stop = c * (1 - sl) if side == "long" else c * (1 + sl)
                 take = c * (1 + tp) if side == "long" else c * (1 - tp)

@@ -72,7 +72,7 @@ def symbols(rows):
             out.append(r["symbol"])
     return out[:10]
 
-def evaluate(params, data, stop_slip):
+def evaluate(params, data, stop_slip, allow_short=True):
     """走步验证一组参数：返回 (得分, 总交易数, 各窗口平均分列表)。"""
     fold_scores, total_trades = [], 0
     for lo, hi in FOLDS:
@@ -80,7 +80,7 @@ def evaluate(params, data, stop_slip):
         for ks in data.values():
             if len(ks) < hi:
                 continue
-            r = run(ks[lo:hi], *params, stop_slip=stop_slip)
+            r = run(ks[lo:hi], *params, stop_slip=stop_slip, allow_short=allow_short)
             total_trades += r["trades"]
             if r["trades"] >= 2:
                 scores.append(r["score"])
@@ -121,6 +121,10 @@ def main():
     except Exception:
         current = {"fast": 10, "slow": 50, "sl": 0.015, "tp": 0.03}
     cur_params = (current["fast"], current["slow"], current["sl"], current["tp"])
+    # 2026-12-19 数据结论：空单 25 笔亏 4933（胜率12%），多单赚 1560；
+    # 走步验证只做多 -0.0011 vs 双向 -0.0392。allow_short 由 best_params 控制，
+    # 进化只调参数、不擅自重开空单；评估口径与实盘模拟一致。
+    allow_short = bool(current.get("allow_short", True))
 
     data = {}
     for symbol in symbols(rows):
@@ -137,12 +141,12 @@ def main():
         return
     print(f"走步验证品种 {list(data)}，网格 {len(GRID)} 组参数 × {len(FOLDS)} 窗口")
 
-    cur_score, cur_trades, cur_folds = evaluate(cur_params, data, fb["stop_slip_used"])
+    cur_score, cur_trades, cur_folds = evaluate(cur_params, data, fb["stop_slip_used"], allow_short)
     print(f"现参数 {cur_params} 走步得分 {cur_score:.4f} "
           f"窗口 {[round(x, 4) for x in cur_folds]} 验证交易 {cur_trades}")
     ranked = []
     for params in GRID:
-        score, trades, folds = evaluate(params, data, fb["stop_slip_used"])
+        score, trades, folds = evaluate(params, data, fb["stop_slip_used"], allow_short)
         if score is not None and trades >= MIN_TEST_TRADES:
             ranked.append((score, trades, params, folds))
     ranked.sort(reverse=True)
@@ -177,7 +181,8 @@ def main():
         return
     out = {"fast": chosen[0], "slow": chosen[1], "sl": chosen[2], "tp": chosen[3],
            "interval": "15m", "validation_score": chosen_score,
-           "risk_per_trade": risk, "evolved_at": int(time.time()),
+           "risk_per_trade": risk, "allow_short": allow_short,
+           "evolved_at": int(time.time()),
            "live_feedback": {k: (round(v, 4) if isinstance(v, float) else v)
                              for k, v in fb.items()}}
     atomic_write_json("best_params.json", out)

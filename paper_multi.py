@@ -30,6 +30,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 os.chdir(BASE_DIR)
 
 FAST, SLOW, SL, TP = 10, 50, 0.015, 0.03
+ALLOW_SHORT = True  # best_params.allow_short 控制；2026-12-19 起停开新空单（已有空仓照常盯平仓）
 RISK_BASE = 0.01
 MAX_POSITIONS = 6
 MAX_TOTAL_RISK = 0.06
@@ -59,7 +60,7 @@ def atomic_write_json(path, obj):
     os.replace(tmp, path)
 
 def load_params():
-    global FAST, SLOW, SL, TP, RISK_BASE
+    global FAST, SLOW, SL, TP, RISK_BASE, ALLOW_SHORT
     try:
         with open("best_params.json") as fh:
             p = json.load(fh)
@@ -69,6 +70,7 @@ def load_params():
             log(f"best_params 参数越界，忽略 {p}"); return
         FAST, SLOW, SL, TP = fast, slow, sl, tp
         RISK_BASE = clamp(float(p.get("risk_per_trade", 0.01)), 0.003, 0.015)
+        ALLOW_SHORT = bool(p.get("allow_short", True))
     except Exception as e:
         log(f"读 best_params 失败，用现参数 {e}")
 
@@ -197,7 +199,7 @@ class PaperBot:
         write_heartbeat(self.cash, self.positions)
         log(f"多品种模拟启动 pid={os.getpid()} 资金 {self.cash:.2f} "
             f"持仓 {list(self.positions)} 参数 fast={FAST} slow={SLOW} "
-            f"sl={SL} tp={TP} 单笔基础风险 {RISK_BASE:.2%} "
+            f"sl={SL} tp={TP} 单笔基础风险 {RISK_BASE:.2%} allow_short={ALLOW_SHORT} "
             f"停机间隔约 {self.downtime_s}s")
 
     def _roll_day(self):
@@ -314,7 +316,7 @@ class PaperBot:
         side = None
         if f > s_ and closes[-2] <= prev_f < closes[-1]:
             side = "long"
-        elif f < s_ and closes[-2] >= prev_f > closes[-1]:
+        elif ALLOW_SHORT and f < s_ and closes[-2] >= prev_f > closes[-1]:
             side = "short"
         if not side:
             return
